@@ -34,6 +34,34 @@ export function timedGroups(pool:string,wpm:number,effective:number,seconds:numb
  return {text:groups.join(' '),extraGap:addedPause??remaining/(groups.length>1?groups.length-1:Math.max(1,groupSize-1)),
   tail:addedPause===null?0:remaining,stretchLetters:addedPause===null};
 }
+// Render short lesson previews as a single native-rate buffer.
+export function playLessonCharacter(ctx:AudioContext,char:string,wpm:number,pitch:number,volume:number):Playback {
+ const code=CW_CODES[char], rate=ctx.sampleRate, dot=1.2/wpm;
+ const units=Array.from(code).reduce((n,mark)=>n+(mark==='.'?2:4),-1);
+ const buffer=ctx.createBuffer(1,Math.round(units*dot*rate),rate);
+ const samples=buffer.getChannelData(0);
+ let unit=0;
+ for(const mark of code){
+  const length=mark==='.'?1:3;
+  const start=Math.round(unit*dot*rate),end=Math.round((unit+length)*dot*rate);
+  const edge=Math.min(Math.round(.008*rate),Math.floor((end-start)/4));
+  for(let i=start;i<end;i++){
+   const ramp=Math.min(1,(i-start)/edge,(end-1-i)/edge);
+   samples[i]=volume*(.5-.5*Math.cos(Math.PI*ramp))*Math.sin(2*Math.PI*pitch*(i-start)/rate);
+  }
+  unit+=length+1;
+ }
+ const source=ctx.createBufferSource(),gain=ctx.createGain();
+ source.buffer=buffer;
+ source.connect(gain).connect(ctx.destination);
+ source.onended=()=>{source.disconnect();gain.disconnect()};
+ source.start(ctx.currentTime+.02);
+ return {duration:buffer.duration,stop:()=>{
+  const now=ctx.currentTime;
+  gain.gain.setTargetAtTime(0,now,.002);
+  source.stop(now+.012);
+ }};
+}
 export function playCw(ctx:AudioContext, message:string, wpm:number, pitch:number, volume:number,effectiveWpm=wpm, channel?:Channel,extraGap=0,tail=0,stretchLetters=true):Playback {
  const {dot,gap}=spacing(wpm,effectiveWpm);
  let t=ctx.currentTime+0.08;

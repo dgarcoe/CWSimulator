@@ -5,7 +5,7 @@ import {Band} from './Band';
 import React, {useEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import './style.css';
-import {CW_CODES,playCw,standardWordGap,timedGroups,type Playback} from './cwPlayback';
+import {CW_CODES,playCw,playLessonCharacter,standardWordGap,timedGroups,type Playback} from './cwPlayback';
 
 type Lever = 'dit'|'dah';
 const KOCH='KMURESNAPTLWI.JZ=FOY,VG5/Q92H38B?47C1D60X';
@@ -60,6 +60,16 @@ function App(){
   codes:[['QTH','QTH VIGO','Ubicación de la estación.'],['QRM','QRM','Interferencia de otras transmisiones.'],['QRN','QRN','Ruido atmosférico o estático.'],['QRS / QRQ','QRS PSE','Transmitir más despacio / más deprisa.'],['QRP','QRP','Operación con baja potencia.'],['QSB','QSB','Desvanecimiento de la señal.'],['QRZ?','QRZ?','¿Quién me llama?'],['QSL','QSL','Confirmación de recepción o contacto.'],['RST','RST 599','Legibilidad, intensidad y tono; 599 es un reporte habitual en CW.']],
   tips:[['Escucha antes de llamar','QRL?','Comprueba que la frecuencia esté libre antes de transmitir.'],['Pide repetir','AGN PSE','Solicita que repitan el mensaje.'],['Reduce velocidad','QRS PSE','Es preferible copiar bien a transmitir demasiado rápido.'],['Confirma datos','R R TU','Confirma lo recibido sin alargar innecesariamente el contacto.'],['Abreviaturas útiles','GM OM TNX FER QSO 73','Buenos días, colega, gracias por el contacto y despedida.']]
  };
+ async function previewCharacter(char:string){
+  stopStation();
+  const request=stationPlaybackRequest.current;
+  await initAudio();
+  if(request!==stationPlaybackRequest.current)return;
+  const preview=playLessonCharacter(audio.current!,char,trainingWpm,trainingTone,volumeRef.current);
+  rxPlayback.current=preview;
+  setRxPlaying(true);
+  rxTimeout.current=window.setTimeout(()=>{rxPlayback.current=null;setRxPlaying(false)},(preview.duration+.05)*1000);
+ }
  function playGuide(text:string,wpm=trainingWpm,pitch=trainingTone,effective=effectiveWpm,extraGap=0){stopStation();const request=stationPlaybackRequest.current;void initAudio().then(()=>{if(request!==stationPlaybackRequest.current)return;rxPlayback.current=playCw(audio.current!,text,wpm,pitch,volumeRef.current,effective,undefined,extraGap);setRxPlaying(true);rxTimeout.current=window.setTimeout(()=>setRxPlaying(false),(rxPlayback.current!.duration+.15)*1000)})}
  const [progressScope,setProgressScope]=useState<'all'|'lesson'>('lesson');
  const paddleFeed=useRef<((event:boolean|string)=>void)|null>(null);
@@ -411,7 +421,7 @@ function App(){
        const introduced=lesson===2||index===lesson-1;
        return <button type="button" key={char} className={introduced?'primary':''}
         aria-label={'Escuchar '+char+(introduced?(lesson===2?', carácter inicial':', nuevo en esta lección'):'')}
-        onClick={()=>playGuide(char)}>{char}{introduced&&<small>{lesson===2?'Inicial':'Nuevo'}</small>}</button>;
+        onClick={()=>void previewCharacter(char)}>{char}{introduced&&<small>{lesson===2?'Inicial':'Nuevo'}</small>}</button>;
       })}
      </fieldset>
      <label>Velocidad del carácter <b>{trainingWpm} WPM</b><input type="range" min="15" max="35" value={trainingWpm} onChange={e=>setTrainingWpm(+e.target.value)}/></label>
