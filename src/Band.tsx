@@ -61,6 +61,40 @@ function voice(ctx:AudioContext,station:Station,index:number,caller=false){
  const cq=()=>send('CQ CQ DE '+station.call+' '+station.call+(station.split?' UP '+(station.split===1000?'1':'0R5'):'')+' K',index*2);
  return {osc,gain,send,cq,signal:caller?send('E',.5,false):cq(),close(){source.stop();source.disconnect();osc.stop();osc.disconnect();key.disconnect();gain.disconnect()}};
 }
+// This pair belongs to the channel, never to the player's pileup or log.
+function adjacentQso(ctx:AudioContext,base:Station){
+ const pair=[
+  {...base,call:'ON4LUC',wpm:18,power:.75,path:pathFromMadrid(50.85,4.35),hz:0},
+  {...base,call:'CT1ANA',wpm:22,power:.55,path:pathFromMadrid(38.72,-9.14),hz:0}
+ ].map((station,i)=>({station,voice:voice(ctx,station,i,true)}));
+ const messages=['CT1ANA DE ON4LUC GM K','ON4LUC DE CT1ANA UR RST 579 K','R NAME LUC QTH BRUSSELS K','R LUC QTH LISBOA KN','HW CPY K','R FB K'];
+ let active=false,started=0,available=0,turn=0;
+ function silence(){
+  for(const {station,voice:v} of pair){station.hz=0;v.signal=v.send('E',.5,false)}
+  active=false;
+ }
+ return {pair,occupied:(hz:number)=>active&&pair.some(s=>Math.abs(s.station.hz-hz)<=85),
+  update(time:number,rx:number,activity:number,duration:number){
+   if(!activity){if(active)silence();available=0;return}
+   if(!active){
+    if(time<available)return;
+    const step=160+Math.floor(Math.random()*7)*10;
+    const direction=rx+step+15>high?-1:rx-step<low?1:Math.random()<.5?-1:1;
+    pair[0].station.hz=Math.max(low,Math.min(high-15,rx+direction*step));
+    pair[1].station.hz=pair[0].station.hz+15;
+    started=time;turn=0;active=true;
+   }
+   const last=pair[(turn+1)%2].voice;
+   if(turn&&!last.signal.finished(time)){available=time+.65;return}
+   if(time-started>=duration){
+    silence();available=time+([0,75,30,8][activity])*(.75+Math.random()*.5);return;
+   }
+   if(time<available)return;
+   const speaker=pair[turn%2].voice;
+   speaker.signal=speaker.send(messages[turn%messages.length],0,false);turn++;
+  }
+ };
+}
 type Voice=ReturnType<typeof voice>;
 type Turn={phase:string;next:number;winner:number;offer?:{call:string;offset:number}};
 function copyLevel(power:number,offset:number,path:number,time:number,qsb:number,qrn:number){
@@ -124,7 +158,8 @@ export function Band(props:Props){
  const [log,setLog]=useState<Entry[]>(()=>{try{const rows=JSON.parse(localStorage.getItem('cw-band-log')||'[]');return Array.isArray(rows)?rows.filter(r=>r&&typeof r.expected==='string'&&typeof r.copy==='string'&&typeof r.call==='string'):[]}catch{return []}});
  const [storageError,setStorageError]=useState(false);
  const report=useRef('');
- const settings=useRef({...props,width,hour,storm});settings.current={...props,width,hour,storm,hz:split&&monitor?txHz:hz};
+ const [qrm,setQrm]=useState(0),[qrmSeconds,setQrmSeconds]=useState(60);
+ const settings=useRef({...props,width,hour,storm,qrm,qrmSeconds});settings.current={...props,width,hour,storm,qrm,qrmSeconds,hz:split&&monitor?txHz:hz};
  const baseline=useRef('');
  const partial=useRef<{index:number;call:string;until:number}|null>(null);
  function answer(v:Voice,station:Station,index:number,own:string,unclear:boolean,time:number){
@@ -161,7 +196,9 @@ export function Band(props:Props){
   const ownStation={...stations[0],hz:0,power:1};
   const ownTx=voice(ctx,ownStation,0,true);
   signals.push({station:ownStation,voice:ownTx});
-  const occupied=(frequency:number)=>stations.slice(0,firstCaller).some(s=>
+  const neighbor=adjacentQso(ctx,stations[0]);
+  signals.push(...neighbor.pair);
+  const occupied=(frequency:number)=>neighbor.occupied(frequency)||stations.slice(0,firstCaller).some(s=>
    Math.abs(s.hz-frequency)<=100||Math.abs(s.hz+s.split-frequency)<=100);
   const noise=ctx.createBufferSource(),noiseGain=ctx.createGain();
   const buffer=ctx.createBuffer(1,8000,8000);
@@ -195,6 +232,7 @@ export function Band(props:Props){
    const channelNoise=p.qrn/40+stormEnvelope*4;
    noiseGain.gain.setTargetAtTime((keyed?0:p.volume)*channelNoise,t,.008);
    scope.begin(channelNoise);
+   neighbor.update(t,p.hz,p.qrm,p.qrmSeconds);
    stations.forEach((s,i)=>{
     const turn=traffic[i],dx=voices[i];
     if(!s.split||t<turn.next)return;
@@ -410,6 +448,8 @@ export function Band(props:Props){
  <details className="channel-options"><summary>Condiciones de propagación</summary>
  <label>Hora UTC simulada · {hour}:00<input type="range" min="0" max="23" value={hour} onChange={e=>setHour(+e.target.value)}/></label>
  <small>Receptor en Madrid · escenario de equinoccio. Cambia la hora para comparar los mismos trayectos.</small>
+ <label>Actividad QRM<select value={qrm} onChange={e=>setQrm(Number(e.target.value))}>{['Desactivada','Baja','Media','Alta'].map((name,i)=><option key={name} value={i}>{name}</option>)}</select></label>
+ <label>Duración típica del QSO vecino<select disabled={!qrm} value={qrmSeconds} onChange={e=>setQrmSeconds(Number(e.target.value))}>{[30,60,120,240].map(n=><option key={n} value={n}>{n} s</option>)}</select></label>
  <label><input type="checkbox" checked={storm} onChange={e=>setStorm(e.target.checked)}/> Tormenta · QRN impulsivo</label>
  </details>
  <label><input type="checkbox" disabled={contest} checked={split} onChange={e=>setSplit(e.target.checked)}/> Split · TX independiente</label>
