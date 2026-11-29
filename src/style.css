@@ -289,3 +289,14 @@ footer{margin-top:20px;padding:13px 0}
 @media(max-width:560px){.scope-controls{grid-template-columns:repeat(3,minmax(0,1fr))}.scope-controls .radio-knob{grid-row:auto}.scope-controls .radio-keys:first-of-type{grid-row:3}}
 .koch-review-groups{display:flex;flex-wrap:wrap;gap:.75rem;margin:.75rem 0}
 .koch-review-groups>div{padding:.4rem;border:1px solid var(--line);border-radius:.35rem}
+
+.rig-workspace {container-type:inline-size;display:grid;gap:16px}
+.rig-receiver,.rig-operation {min-width:0}
+.rig-operation {border:1px solid #526168;border-radius:6px;padding:14px;align-self:start}
+.rig-operation h3 {margin-top:0}
+.rig-operation .row {flex-wrap:wrap}
+.rig-operation .band-paddles {border-top:1px solid #526168;margin-top:14px;padding-top:10px}
+@container (min-width:850px) {
+ .rig-workspace.active > .rig-receiver {grid-column:1;grid-row:1}
+ .rig-workspace.active > .rig-operation {grid-column:2;grid-row:1;width:clamp(260px,27cqw,370px);box-sizing:border-box}
+}
