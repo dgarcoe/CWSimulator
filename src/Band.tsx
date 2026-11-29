@@ -166,9 +166,10 @@ export function Band(props:Props){
  const [storageError,setStorageError]=useState(false);
  const report=useRef('');
  const [qrm,setQrm]=useState(0),[qrmSeconds,setQrmSeconds]=useState(60);
+ const [regional,setRegional]=useState(false);
  const [doppler,setDoppler]=useState(0);
  const [flutter,setFlutter]=useState(0);
- const settings=useRef({...props,width,hour,storm,flutter,doppler,qrm,qrmSeconds});settings.current={...props,width,hour,storm,flutter,doppler,qrm,qrmSeconds,hz:split&&monitor?txHz:hz};
+ const settings=useRef({...props,width,hour,regional,storm,flutter,doppler,qrm,qrmSeconds});settings.current={...props,width,hour,regional,storm,flutter,doppler,qrm,qrmSeconds,hz:split&&monitor?txHz:hz};
  const baseline=useRef('');
  const partial=useRef<{index:number;call:string;until:number}|null>(null);
  function answer(v:Voice,station:Station,index:number,own:string,unclear:boolean,time:number){
@@ -177,7 +178,7 @@ export function Band(props:Props){
    partial.current={index,call:own,until:time+18};
    setFeedback('El DX pide una repetición. Escucha el parcial y repite tu indicativo durante la pausa.');
   }else{
-   const strength=pathGain(station.path,settings.current.hour)*station.power;
+   const strength=pathGain(station.path,settings.current.hour,time,settings.current.regional)*station.power;
    report.current='5'+Math.max(1,Math.min(9,Math.round(9+3*Math.log10(strength))))+'9';
    setCopy('');
    v.signal=v.send(own+' DE '+station.call+' UR RST '+report.current+' NAME '+station.name+' QTH '+station.qth+' KN');
@@ -259,7 +260,7 @@ export function Band(props:Props){
      turn.winner=scores[0]>=scores[1]?0:1;
      if(turn.offer){
       const {call,offset}=turn.offer;turn.offer=undefined;
-      const level=copyLevel(.75*pathGain(s.path,p.hour),offset,i,t,p.qsb,p.qrn);
+      const level=copyLevel(.75*pathGain(s.path,p.hour,t,p.regional),offset,i,t,p.qsb,p.qrn);
       if(level>=scores[turn.winner]){
        turn.phase='idle';turn.next=t+15;
        answer(dx,s,i,call,level<1.5||level<2*scores[turn.winner],t);
@@ -289,7 +290,7 @@ export function Band(props:Props){
     const manualTrace=s===ownStation&&m.active;
     const frequency=manualTrace?m.tx:s.hz;
     const offset=s===ownStation?0:s.hz-p.hz;
-    const fade=s===ownStation?1:multipath(t,i,p.qsb)*flutterGain(t,i,p.flutter)*pathGain(s.path,p.hour);
+    const fade=s===ownStation?1:multipath(t,i,p.qsb)*flutterGain(t,i,p.flutter)*pathGain(s.path,p.hour,t,p.regional);
     const spread=s===ownStation?0:p.doppler;
     const level=manualTrace?Number(m.down):v.signal.level(t);
     for(const {direction,osc,gain} of v.rays){
@@ -417,7 +418,7 @@ export function Band(props:Props){
     if(index>=radio.firstCaller){for(const idx of nearby)if(idx!==index)radio.stations[idx].hz=0;radio.activeCallers=[index]}
     radio.busy.add(index);
     v.signal=v.send('E',.5,false);
-    sendThen(()=>answer(v,station,index,own,copyLevel(.75*pathGain(station.path,hour),offset,index,time,props.qsb,props.qrn)<1.5,radio.ctx.currentTime));
+    sendThen(()=>answer(v,station,index,own,copyLevel(.75*pathGain(station.path,hour,time,regional),offset,index,time,props.qsb,props.qrn)<1.5,radio.ctx.currentTime));
    }
   }else{
    if(index!==contact){setFeedback('Vuelve a la frecuencia del corresponsal.');return}
@@ -464,6 +465,8 @@ export function Band(props:Props){
  <details className="channel-options"><summary>Condiciones de propagación</summary>
  <label>Hora UTC simulada · {hour}:00<input type="range" min="0" max="23" value={hour} onChange={e=>setHour(+e.target.value)}/></label>
  <small>Receptor en Madrid · escenario de equinoccio. Cambia la hora para comparar los mismos trayectos.</small>
+ <label><input type="checkbox" checked={regional} onChange={e=>setRegional(e.target.checked)}/> Aperturas y cierres regionales</label>
+ <small>Durante varios minutos, las señales de una misma zona ganan o pierden intensidad juntas.</small>
  <label>Dispersión Doppler<select value={doppler} onChange={e=>setDoppler(Number(e.target.value))}><option value={0}>Desactivada</option><option value={3}>Leve · hasta ±3 Hz</option><option value={12}>Marcada · hasta ±12 Hz</option></select></label>
  <label>Flutter · desvanecimiento rápido<select value={flutter} onChange={e=>setFlutter(Number(e.target.value))}><option value={0}>Desactivado</option><option value={6}>Suave · 6 dB</option><option value={18}>Intenso · 18 dB</option></select></label>
  <label>Actividad QRM<select value={qrm} onChange={e=>setQrm(Number(e.target.value))}>{['Desactivada','Baja','Media','Alta'].map((name,i)=><option key={name} value={i}>{name}</option>)}</select></label>
