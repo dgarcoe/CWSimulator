@@ -1,3 +1,4 @@
+import {serial,scoreContact,type ContestEntry} from './contest';
 import {RadioKnob} from './RadioKnob';
 import {spectrumDisplay} from './scope';
 import {useEffect,useRef,useState} from 'react';
@@ -69,6 +70,22 @@ type Props={children:React.ReactNode;setQrn:(n:number)=>void;setQsb:(n:number)=>
 export function Band(props:Props){
  const {hz,tune,call}=props;
  const [on,setOn]=useState(false),[width,setWidth]=useState(500),[tx,setTx]=useState(''),[feedback,setFeedback]=useState(''),[contact,setContact]=useState<number|null>(null);
+ const [contest,setContest]=useState(false),[minutes,setMinutes]=useState(5),[activity,setActivity]=useState(1);
+ const [remaining,setRemaining]=useState(0),[elapsed,setElapsed]=useState(0),[review,setReview]=useState(false);
+ const [entries,setEntries]=useState<ContestEntry[]>([]),[loggedCall,setLoggedCall]=useState(''),[received,setReceived]=useState('');
+ const cqButton=useRef<HTMLButtonElement>(null);
+ const copiedCall=useRef<HTMLInputElement>(null),copiedNumber=useRef<HTMLInputElement>(null);
+ const deadline=useRef(0),actualNumber=useRef('');
+ const points=entries.filter(q=>!q.errors.length).length;
+ function endContest(){
+  setElapsed(Math.max(1,Math.min(minutes*60,Math.ceil(minutes*60-(deadline.current-Date.now())/1000))));
+  deadline.current=0;afterTx.current=null;setOn(false);setSending(false);setContact(null);setReview(true);setFeedback('');
+ }
+ useEffect(()=>{
+  if(!contest||!on)return;
+  const refresh=()=>{const left=Math.ceil((deadline.current-Date.now())/1000);if(left<=0)endContest();else setRemaining(left)};
+  const timer=window.setInterval(refresh,200);return ()=>clearInterval(timer);
+ },[contest,on]);
  const [split,setSplit]=useState(false),[offset,setOffset]=useState(1000);
  const [monitor,setMonitor]=useState(false);
  const txHz=hz+(split?offset:0);
@@ -241,6 +258,7 @@ export function Band(props:Props){
   const txHz=fromPaddle?manual.current.tx:hz+(split?offset:0);
   const radio=rig.current;if(!radio)return;
   const words=message.trim().toUpperCase().split(/\s+/), own=call.trim().toUpperCase();
+  if(contest&&Date.now()>=deadline.current)return;
   const now=radio.ctx.currentTime;
   if(manual.current.active||afterTx.current||!radio.ownTx.signal.finished(now)){setFeedback('Tu estación está transmitiendo.');return}
   function sendThen(done:()=>void){
@@ -248,7 +266,7 @@ export function Band(props:Props){
    if(fromPaddle){baseline.current=settings.current.decoded;done();return}
    radio.ownStation.hz=txHz;radio.ownStation.wpm=props.wpm;
    radio.ownTx.signal=radio.ownTx.send(words.join(' '),0,false);
-   afterTx.current=done;setSending(true);setTx('');baseline.current=settings.current.decoded;
+   afterTx.current=()=>{if(!contest||Date.now()<deadline.current)done()};setSending(true);setTx('');baseline.current=settings.current.decoded;
    setFeedback('TX · '+words.join(' '));
   }
   const query=words.join(' ')==='QRL?';
@@ -265,13 +283,20 @@ export function Band(props:Props){
      if(radio.occupied(hz)){const idx=radio.firstCaller;radio.stations[idx].hz=hz;radio.voices[idx].signal=radio.voices[idx].send('QRL',0,false)}
      return;
     }
-    const count=Math.random()<.5?1:2;
+    const count=contest?(activity===0?Number(Math.random()>.25):activity===2?2:1+Number(Math.random()<.3)):(Math.random()<.5?1:2);
     for(let n=0;n<count;n++){
      const idx=radio.firstCaller+n,caller=radio.stations[idx];
+     if(contest){
+      const prefix=n?'I2':'G3';
+      caller.call=prefix+Array.from({length:3},()=>String.fromCharCode(65+Math.floor(Math.random()*26))).join('');
+      const previous=entries.filter(q=>q.actual.startsWith(prefix));
+      if(previous.length&&Math.random()<.12)caller.call=previous[Math.floor(Math.random()*previous.length)].actual;
+     }
      caller.hz=hz+(n?(hz+40>high?-40:40):0);
      radio.voices[idx].signal=radio.voices[idx].send(own+' DE '+caller.call+' '+caller.call+' K',0,false);
      radio.activeCallers.push(idx);
     }
+    if(contest){setFeedback(count?'Copia el indicativo y pulsa Enter para enviar tu intercambio.':'Sin respuesta. Vuelve a llamar CQ.');copiedCall.current?.focus();return}
     setFeedback('Escucha quién te llama. Contesta con su indicativo, DE, tu indicativo y K. Para pedir una repetición, envía el prefijo seguido de ?.');
    });return;
   }
@@ -282,6 +307,37 @@ export function Band(props:Props){
     for(const idx of matches)radio.voices[idx].signal=radio.voices[idx].send(radio.stations[idx].call+' K',0,false);
    setFeedback(matches.length?'Escucha la repetición.':'Sin respuesta a ese parcial.');
    });return;
+  }
+  if(contest){
+   const time=radio.ctx.currentTime;
+   if(contact===null){
+    const candidate=words[0];
+    if(!nearby.length||!/^([A-Z0-9/]{3,12})$/.test(candidate)||!words.includes('599')||!words.includes(serial(entries.length+1))){
+     setFeedback('Llama CQ y envía el indicativo, 599 y tu numeral.');return;
+    }
+    const idx=nearby.find(i=>radio.stations[i].call===candidate)??nearby[0];
+    const caller=radio.stations[idx],v=radio.voices[idx];
+    if(!v.signal.finished(time)){setFeedback('Espera a que termine la llamada.');return}
+    const number=serial(1+Math.floor(Math.random()*399));
+    setLoggedCall(candidate);
+    sendThen(()=>{
+     for(const i of nearby)if(i!==idx)radio.stations[i].hz=0;
+     radio.activeCallers=[idx];setContact(idx);actualNumber.current=number;
+     v.signal=v.send('R 599 '+number+' K',0,false);
+     setFeedback('Copia el numeral recibido. Puedes pedir NR?.');copiedNumber.current?.focus();
+    });
+   }else{
+    if(!nearby.includes(contact)){setFeedback('Vuelve a la frecuencia del intercambio.');return}
+    const v=radio.voices[contact];
+    if(!v.signal.finished(time)){setFeedback('Espera el cambio del corresponsal.');return}
+    if(words.join(' ')==='NR?'){sendThen(()=>{v.signal=v.send('NR '+actualNumber.current+' K',0,false);setFeedback('Escucha la repetición.');copiedNumber.current?.focus()});return}
+    if(!words.includes('TU')||!/^\d{1,3}$/.test(received)||!loggedCall.trim()){setFeedback('Anota el indicativo y el numeral antes de confirmar con TU.');return}
+    const actual=radio.stations[contact].call;
+    const row=scoreContact(entries,loggedCall.trim().toUpperCase(),serial(Number(received)),actual,actualNumber.current);
+    sendThen(()=>{setEntries([...entries,row]);radio.stations[contact].hz=0;radio.activeCallers=[];
+     setContact(null);setLoggedCall('');setReceived('');setFeedback('Contacto anotado. Llama CQ.');window.requestAnimationFrame(()=>cqButton.current?.focus())});
+   }
+   return;
   }
   const currentIndex=contact??partial.current?.index;
   const index=currentIndex!=null&&Math.abs(radio.stations[currentIndex].hz-hz)<=70?currentIndex:
@@ -334,7 +390,16 @@ export function Band(props:Props){
   }
   setTx('');baseline.current=settings.current.decoded;
  }
- return <section className="band"><div className="row"><h3>Banda de 40 m</h3><button onClick={()=>{setSpots([]);setOn(!on);setSending(false);setSplit(false);setMonitor(false);setContact(null);setFeedback('');setTx('');baseline.current=props.decoded}}>{on?'Cerrar banda':'Abrir banda'}</button></div>
+ return <section className="band">
+ <fieldset className="radio-keys"><legend>Modalidad{on?' · finaliza la sesión para cambiar':''}</legend>{[false,true].map(v=><button key={String(v)} disabled={on} aria-pressed={v===contest} onClick={()=>{setContest(v);setFeedback('')}}>{v?'Concurso':'Banda libre'}</button>)}</fieldset>
+ {contest&&<><h3>Concurso CW · 40 m</h3>{!on&&<p>Busca una frecuencia libre, llama CQ TEST y copia el indicativo y el numeral. Cada contacto único con ambos datos correctos vale un punto.</p>}<label>Indicativo de concurso<input disabled={on} value={call} maxLength={12} onChange={e=>props.setCall(e.target.value.toUpperCase())}/></label><label>Duración<select disabled={on} value={minutes} onChange={e=>setMinutes(+e.target.value)}>{[5,10,15].map(n=><option key={n} value={n}>{n} min</option>)}</select></label><label>Actividad<select disabled={on} value={activity} onChange={e=>setActivity(+e.target.value)}>{['Baja','Media','Alta'].map((a,i)=><option value={i} key={a}>{a}</option>)}</select></label></>}
+ <div className="row">{!contest&&<h3>Banda de 40 m</h3>}<button disabled={contest&&!on&&!/^[A-Z0-9/]{3,12}$/.test(call.trim().toUpperCase())} onClick={()=>{
+  if(contest&&on){endContest();return}
+  if(contest){deadline.current=Date.now()+minutes*60000;setRemaining(minutes*60);setEntries([]);setLoggedCall('');setReceived('');setReview(false)}
+  setSpots([]);setOn(!on);setSending(false);setSplit(false);setMonitor(false);setContact(null);setFeedback('');setTx('');baseline.current=props.decoded;
+ }}>{contest?(on?'Finalizar concurso':'Iniciar concurso'):(on?'Cerrar banda':'Abrir banda')}</button>
+ {contest&&on&&<strong>{Math.floor(remaining/60)}:{String(remaining%60).padStart(2,'0')} · Envío 599 {serial(entries.length+1)} · {entries.length} anotados</strong>}</div>
+ {contest&&review&&<section><h3>Resultado del concurso</h3><p>{points} {points===1?'punto':'puntos'} · {entries.length} {entries.length===1?'contacto':'contactos'} · {Math.round(entries.length*3600/elapsed)} QSO/h</p>{entries.map(q=><p key={q.sent}><b>{q.sent} · {q.errors.join(' y ')||'Válido'}</b> · Anotaste {q.call} {q.received} · Transmitido {q.actual} {q.number}</p>)}</section>}
  <p>Pulsa sobre un trazo para sintonizar. Afina con las flechas del VFO y escucha el indicativo antes de llamar.</p>
  <label className="scope-option"><input type="checkbox" checked={showSpeeds} onChange={e=>setShowSpeeds(e.target.checked)}/> Mostrar marcadores WPM</label>
  <div className="band-scope" onPointerDown={e=>{const r=e.currentTarget.getBoundingClientRect();tune(Math.max(low,Math.min(high,Math.round(low+(e.clientX-r.left)/r.width*(high-low)))))}}>
@@ -347,13 +412,17 @@ export function Band(props:Props){
  <small>Receptor en Madrid · escenario de equinoccio. Cambia la hora para comparar los mismos trayectos.</small>
  <label><input type="checkbox" checked={storm} onChange={e=>setStorm(e.target.checked)}/> Tormenta · QRN impulsivo</label>
  </details>
- <label><input type="checkbox" checked={split} onChange={e=>setSplit(e.target.checked)}/> Split · TX independiente</label>
+ <label><input type="checkbox" disabled={contest} checked={split} onChange={e=>setSplit(e.target.checked)}/> Split · TX independiente</label>
  {split&&<label>Desplazamiento TX +{offset} Hz · {txHz.toLocaleString('de-DE')} Hz<input type="range" min={0} max={1500} step={10} value={offset} onChange={e=>setOffset(+e.target.value)}/></label>}
  {split&&<label><input type="checkbox" checked={monitor} onChange={e=>setMonitor(e.target.checked)}/> Escuchar en la frecuencia TX</label>}
 
  {on&&<div className="band-paddles"><label><input type="checkbox" checked={direct} disabled={sending} onChange={e=>setDirect(e.target.checked)}/> Transmisión directa con paletas</label>{direct&&<><p>Manipula con tus teclas asignadas o con estas levas. Una pausa larga da el cambio automáticamente.</p><div className="row">{(['dit','dah'] as const).map(lever=><button key={lever} type="button" style={{touchAction:'none'}} onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);props.setLever(lever,true)}} onLostPointerCapture={()=>props.setLever(lever,false)}>{lever.toUpperCase()}</button>)}</div></>}</div>}
- {on&&<form onSubmit={e=>{e.preventDefault();transmit()}}><label>Indicativo de operador<input className="textinput" maxLength={12} value={call} onChange={e=>props.setCall(e.target.value.toUpperCase())}/></label><label>Llamada en frecuencia<input className="textinput" value={tx} onChange={e=>setTx(e.target.value.toUpperCase())} placeholder="Indicativo DE tu indicativo K"/></label><div className="row"><button disabled={sending||!tx.trim()}>Transmitir</button><button type="button" disabled={sending} onClick={()=>transmit('QRL?')}>QRL?</button><button type="button" disabled={sending} onClick={()=>transmit('CQ CQ DE '+call.trim().toUpperCase()+' K')}>Llamar CQ</button><button type="button" onClick={()=>setTx(props.decoded.startsWith(baseline.current)?props.decoded.slice(baseline.current.length).trim():props.decoded)}>Capturar paletas</button></div></form>}
- {contact!==null&&<label>Copia del intercambio (RST, nombre y QTH)<input className="textinput" value={copy} onChange={e=>setCopy(e.target.value)} placeholder="Puedes pedir RST AGN?, NAME? o QTH?"/></label>}
- {log.length>0&&<details><summary>Libro de guardia · {log.length}</summary>{storageError&&<p>El navegador solo ha conservado esta entrada en memoria.</p>}{log.map((r,i)=><p key={i}><strong>{r.call}</strong> · {r.utc}:00 UTC · {r.km} km · RX {r.rx} / TX {r.tx} Hz · RST enviado {r.sent}<br/>Tu copia: {r.copy||'—'} · Transmitido: {r.expected}</p>)}</details>}
+ {contest&&on&&<form onSubmit={e=>{e.preventDefault();const c=loggedCall.trim().toUpperCase();transmit(contact!==null?'TU':c.endsWith('?')?c:c+' 599 '+serial(entries.length+1))}}>
+ <label>Indicativo copiado<input ref={copiedCall} value={loggedCall} maxLength={12} onChange={e=>setLoggedCall(e.target.value.toUpperCase())}/></label>
+ <label>Numeral recibido<input ref={copiedNumber} value={received} inputMode="numeric" maxLength={3} onChange={e=>setReceived(e.target.value.replace(/[^0-9]/g,''))}/></label>
+ <div className="row"><button ref={cqButton} type="button" disabled={sending||contact!==null} onClick={()=>transmit('CQ TEST DE '+call.trim().toUpperCase()+' K')}>CQ TEST</button><button disabled={sending}>{contact===null?'Enviar intercambio':'TU · registrar'}</button><button type="button" disabled={sending||contact===null} onClick={()=>transmit('NR?')}>NR?</button></div></form>}
+ {!contest&&on&&<form onSubmit={e=>{e.preventDefault();transmit()}}><label>Indicativo de operador<input className="textinput" maxLength={12} value={call} onChange={e=>props.setCall(e.target.value.toUpperCase())}/></label><label>Llamada en frecuencia<input className="textinput" value={tx} onChange={e=>setTx(e.target.value.toUpperCase())} placeholder="Indicativo DE tu indicativo K"/></label><div className="row"><button disabled={sending||!tx.trim()}>Transmitir</button><button type="button" disabled={sending} onClick={()=>transmit('QRL?')}>QRL?</button><button type="button" disabled={sending} onClick={()=>transmit('CQ CQ DE '+call.trim().toUpperCase()+' K')}>Llamar CQ</button><button type="button" onClick={()=>setTx(props.decoded.startsWith(baseline.current)?props.decoded.slice(baseline.current.length).trim():props.decoded)}>Capturar paletas</button></div></form>}
+ {!contest&&contact!==null&&<label>Copia del intercambio (RST, nombre y QTH)<input className="textinput" value={copy} onChange={e=>setCopy(e.target.value)} placeholder="Puedes pedir RST AGN?, NAME? o QTH?"/></label>}
+ {!contest&&log.length>0&&<details><summary>Libro de guardia · {log.length}</summary>{storageError&&<p>El navegador solo ha conservado esta entrada en memoria.</p>}{log.map((r,i)=><p key={i}><strong>{r.call}</strong> · {r.utc}:00 UTC · {r.km} km · RX {r.rx} / TX {r.tx} Hz · RST enviado {r.sent}<br/>Tu copia: {r.copy||'—'} · Transmitido: {r.expected}</p>)}</details>}
  <p role="status">{feedback}</p></section>;
 }
