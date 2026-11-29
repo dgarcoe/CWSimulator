@@ -4,7 +4,7 @@ import {spectrumDisplay} from './scope';
 import {useEffect,useRef,useState} from 'react';
 import {CW_CODES} from './cwPlayback';
 
-import {pathFromMadrid,pathGain,multipath} from './propagation';
+import {pathFromMadrid,pathGain,multipath,flutterGain} from './propagation';
 
 const low=7024000, high=7026500;
 const channels=[
@@ -159,7 +159,8 @@ export function Band(props:Props){
  const [storageError,setStorageError]=useState(false);
  const report=useRef('');
  const [qrm,setQrm]=useState(0),[qrmSeconds,setQrmSeconds]=useState(60);
- const settings=useRef({...props,width,hour,storm,qrm,qrmSeconds});settings.current={...props,width,hour,storm,qrm,qrmSeconds,hz:split&&monitor?txHz:hz};
+ const [flutter,setFlutter]=useState(0);
+ const settings=useRef({...props,width,hour,storm,flutter,qrm,qrmSeconds});settings.current={...props,width,hour,storm,flutter,qrm,qrmSeconds,hz:split&&monitor?txHz:hz};
  const baseline=useRef('');
  const partial=useRef<{index:number;call:string;until:number}|null>(null);
  function answer(v:Voice,station:Station,index:number,own:string,unclear:boolean,time:number){
@@ -280,7 +281,7 @@ export function Band(props:Props){
     const manualTrace=s===ownStation&&m.active;
     const frequency=manualTrace?m.tx:s.hz;
     const offset=s===ownStation?0:s.hz-p.hz;
-    const fade=s===ownStation?1:multipath(t,i,p.qsb)*pathGain(s.path,p.hour);
+    const fade=s===ownStation?1:multipath(t,i,p.qsb)*flutterGain(t,i,p.flutter)*pathGain(s.path,p.hour);
     const response=1/Math.sqrt(1+Math.pow(2*offset/p.width,8));
     v.osc.frequency.setTargetAtTime(Math.max(30,p.tone+offset),t,.012);
     v.gain.gain.setTargetAtTime((keyed&&s!==ownStation?0:p.volume)*s.power*fade*response,t,.012);
@@ -448,6 +449,7 @@ export function Band(props:Props){
  <details className="channel-options"><summary>Condiciones de propagación</summary>
  <label>Hora UTC simulada · {hour}:00<input type="range" min="0" max="23" value={hour} onChange={e=>setHour(+e.target.value)}/></label>
  <small>Receptor en Madrid · escenario de equinoccio. Cambia la hora para comparar los mismos trayectos.</small>
+ <label>Flutter · desvanecimiento rápido<select value={flutter} onChange={e=>setFlutter(Number(e.target.value))}><option value={0}>Desactivado</option><option value={6}>Suave · 6 dB</option><option value={18}>Intenso · 18 dB</option></select></label>
  <label>Actividad QRM<select value={qrm} onChange={e=>setQrm(Number(e.target.value))}>{['Desactivada','Baja','Media','Alta'].map((name,i)=><option key={name} value={i}>{name}</option>)}</select></label>
  <label>Duración típica del QSO vecino<select disabled={!qrm} value={qrmSeconds} onChange={e=>setQrmSeconds(Number(e.target.value))}>{[30,60,120,240].map(n=><option key={n} value={n}>{n} s</option>)}</select></label>
  <label><input type="checkbox" checked={storm} onChange={e=>setStorm(e.target.checked)}/> Tormenta · QRN impulsivo</label>

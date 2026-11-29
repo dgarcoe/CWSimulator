@@ -21,3 +21,13 @@ export function multipath(time:number,path:number,depth:number){
  const phase=time*(1.3+path*.12)+path+1.4*Math.sin(time*.37+path);
  return Math.hypot(1+echo*Math.cos(phase),echo*Math.sin(phase))/(1+echo);
 }
+
+// Fast fading from scattered rays, with a different envelope for each signal.
+export function flutterGain(time:number,signal:number,depth:number){
+ if(!depth)return 1;
+ const phase=signal*2.4;
+ const fast=Math.sin(time*(25+3*Math.sin(phase))+phase);
+ const slow=Math.sin(time*17.3+phase*2);
+ const lossDb=depth*(.5+.32*fast+.18*slow);
+ return 10**(-lossDb/20);
+}
