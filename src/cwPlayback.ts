@@ -41,7 +41,9 @@ export function playCw(ctx:AudioContext, message:string, wpm:number, pitch:numbe
  const oscillator=ctx.createOscillator();
  const envelope=ctx.createGain();
  oscillator.type='sine';oscillator.frequency.value=pitch;
- envelope.gain.setValueAtTime(0,t);
+ envelope.gain.value=0;
+ const attack=Float32Array.from({length:33},(_,i)=>volume*(1-Math.cos(Math.PI*i/32))/2);
+ const release=attack.slice().reverse();
  const signal=ctx.createGain();
  oscillator.connect(envelope).connect(signal).connect(ctx.destination);
  oscillator.start(t);
@@ -53,12 +55,10 @@ export function playCw(ctx:AudioContext, message:string, wpm:number, pitch:numbe
   const code=CW_CODES[ch];
   if(!code)continue;
   for(let j=0;j<code.length;j++){
-   const level=volume;
    const len=code[j]==='.'?dot:3*dot;
-   envelope.gain.setValueAtTime(0,t);
-   envelope.gain.linearRampToValueAtTime(level,t+Math.min(.005,len/8));
-   envelope.gain.setValueAtTime(level,t+len-Math.min(.005,len/8));
-   envelope.gain.linearRampToValueAtTime(0,t+len);
+   const edge=Math.min(.008,len/4);
+   envelope.gain.setValueCurveAtTime(attack,t,edge);
+   envelope.gain.setValueCurveAtTime(release,t+len-edge,edge);
    t+=len;
    if(j<code.length-1)t+=dot;
   }
@@ -90,5 +90,5 @@ export function playCw(ctx:AudioContext, message:string, wpm:number, pitch:numbe
  oscillator.onended=()=>{oscillator.disconnect();envelope.disconnect();signal.disconnect()};
  oscillator.stop(t+.02);
  let stopped=false;
- return {setChannel,duration:t-start,stop:()=>{if(stopped)return;stopped=true;try{noise?.stop();envelope.gain.cancelScheduledValues(ctx.currentTime);envelope.gain.setTargetAtTime(0,ctx.currentTime,.005);oscillator.stop(ctx.currentTime+.04)}catch{}}};
+ return {setChannel,duration:t-start,stop:()=>{if(stopped)return;stopped=true;try{noise?.stop();envelope.gain.cancelAndHoldAtTime(ctx.currentTime);envelope.gain.setTargetAtTime(0,ctx.currentTime,.005);oscillator.stop(ctx.currentTime+.04)}catch{}}};
 }
