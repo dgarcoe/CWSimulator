@@ -45,9 +45,16 @@ function message(ctx:AudioContext,text:string,wpm:number,pause:number){
  return {buffer,end};
 }
 function voice(ctx:AudioContext,station:Station,index:number,caller=false){
- const osc=ctx.createOscillator(),key=ctx.createGain(),gain=ctx.createGain();
- osc.connect(key).connect(gain).connect(ctx.destination);
- key.gain.value=0; gain.gain.value=0; osc.start();
+ const key=ctx.createGain();
+ key.gain.value=0;
+ key.connect(ctx.destination);
+ const rays=[0,-1,1].map(direction=>{
+  const osc=ctx.createOscillator(), gain=ctx.createGain();
+  gain.gain.value=0;
+  osc.connect(gain).connect(key);
+  osc.start();
+  return {direction,osc,gain};
+ });
  let source:AudioBufferSourceNode;
  function send(text:string,offset=0,loop=true){
   source?.stop();source?.disconnect();
@@ -59,7 +66,7 @@ function voice(ctx:AudioContext,station:Station,index:number,caller=false){
    listening:(time:number)=>(time-epoch)%buffer.duration>=end};
  }
  const cq=()=>send('CQ CQ DE '+station.call+' '+station.call+(station.split?' UP '+(station.split===1000?'1':'0R5'):'')+' K',index*2);
- return {osc,gain,send,cq,signal:caller?send('E',.5,false):cq(),close(){source.stop();source.disconnect();osc.stop();osc.disconnect();key.disconnect();gain.disconnect()}};
+ return {rays,send,cq,signal:caller?send('E',.5,false):cq(),close(){source.stop();source.disconnect();for(const {osc,gain} of rays){osc.stop();osc.disconnect();gain.disconnect()}key.disconnect()}};
 }
 // This pair belongs to the channel, never to the player's pileup or log.
 function adjacentQso(ctx:AudioContext,base:Station){
@@ -159,8 +166,9 @@ export function Band(props:Props){
  const [storageError,setStorageError]=useState(false);
  const report=useRef('');
  const [qrm,setQrm]=useState(0),[qrmSeconds,setQrmSeconds]=useState(60);
+ const [doppler,setDoppler]=useState(0);
  const [flutter,setFlutter]=useState(0);
- const settings=useRef({...props,width,hour,storm,flutter,qrm,qrmSeconds});settings.current={...props,width,hour,storm,flutter,qrm,qrmSeconds,hz:split&&monitor?txHz:hz};
+ const settings=useRef({...props,width,hour,storm,flutter,doppler,qrm,qrmSeconds});settings.current={...props,width,hour,storm,flutter,doppler,qrm,qrmSeconds,hz:split&&monitor?txHz:hz};
  const baseline=useRef('');
  const partial=useRef<{index:number;call:string;until:number}|null>(null);
  function answer(v:Voice,station:Station,index:number,own:string,unclear:boolean,time:number){
@@ -282,11 +290,18 @@ export function Band(props:Props){
     const frequency=manualTrace?m.tx:s.hz;
     const offset=s===ownStation?0:s.hz-p.hz;
     const fade=s===ownStation?1:multipath(t,i,p.qsb)*flutterGain(t,i,p.flutter)*pathGain(s.path,p.hour);
-    const response=1/Math.sqrt(1+Math.pow(2*offset/p.width,8));
-    v.osc.frequency.setTargetAtTime(Math.max(30,p.tone+offset),t,.012);
-    v.gain.gain.setTargetAtTime((keyed&&s!==ownStation?0:p.volume)*s.power*fade*response,t,.012);
+    const spread=s===ownStation?0:p.doppler;
     const level=manualTrace?Number(m.down):v.signal.level(t);
-    scope.signal((frequency-low)/(high-low),level*s.power*fade);
+    for(const {direction,osc,gain} of v.rays){
+     const shift=direction*spread*(.8+.2*Math.sin(t*.43+i+direction));
+     // Ray powers sum to one before receiver filtering.
+     const weight=spread?(direction===0?Math.sqrt(.68):.4):Number(direction===0);
+     const detuning=offset+shift;
+     const response=1/Math.sqrt(1+Math.pow(2*detuning/p.width,8));
+     osc.frequency.setTargetAtTime(Math.max(30,p.tone+detuning),t,.012);
+     gain.gain.setTargetAtTime((keyed&&s!==ownStation?0:p.volume)*s.power*fade*weight*response,t,.012);
+     if(weight)scope.signal((frequency+shift-low)/(high-low),level*s.power*fade*weight);
+    }
    });
    scope.draw();
   },25);
@@ -449,6 +464,7 @@ export function Band(props:Props){
  <details className="channel-options"><summary>Condiciones de propagación</summary>
  <label>Hora UTC simulada · {hour}:00<input type="range" min="0" max="23" value={hour} onChange={e=>setHour(+e.target.value)}/></label>
  <small>Receptor en Madrid · escenario de equinoccio. Cambia la hora para comparar los mismos trayectos.</small>
+ <label>Dispersión Doppler<select value={doppler} onChange={e=>setDoppler(Number(e.target.value))}><option value={0}>Desactivada</option><option value={3}>Leve · hasta ±3 Hz</option><option value={12}>Marcada · hasta ±12 Hz</option></select></label>
  <label>Flutter · desvanecimiento rápido<select value={flutter} onChange={e=>setFlutter(Number(e.target.value))}><option value={0}>Desactivado</option><option value={6}>Suave · 6 dB</option><option value={18}>Intenso · 18 dB</option></select></label>
  <label>Actividad QRM<select value={qrm} onChange={e=>setQrm(Number(e.target.value))}>{['Desactivada','Baja','Media','Alta'].map((name,i)=><option key={name} value={i}>{name}</option>)}</select></label>
  <label>Duración típica del QSO vecino<select disabled={!qrm} value={qrmSeconds} onChange={e=>setQrmSeconds(Number(e.target.value))}>{[30,60,120,240].map(n=><option key={n} value={n}>{n} s</option>)}</select></label>
