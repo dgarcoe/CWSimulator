@@ -167,9 +167,10 @@ export function Band(props:Props){
  const report=useRef('');
  const [qrm,setQrm]=useState(0),[qrmSeconds,setQrmSeconds]=useState(60);
  const [regional,setRegional]=useState(false);
+ const [regionalDepth,setRegionalDepth]=useState(12),[strikesPerMinute,setStrikesPerMinute]=useState(60);
  const [doppler,setDoppler]=useState(0);
  const [flutter,setFlutter]=useState(0);
- const settings=useRef({...props,width,hour,regional,storm,flutter,doppler,qrm,qrmSeconds});settings.current={...props,width,hour,regional,storm,flutter,doppler,qrm,qrmSeconds,hz:split&&monitor?txHz:hz};
+ const settings=useRef({...props,width,hour,regional,regionalDepth,storm,strikesPerMinute,flutter,doppler,qrm,qrmSeconds});settings.current={...props,width,hour,regional,regionalDepth,storm,strikesPerMinute,flutter,doppler,qrm,qrmSeconds,hz:split&&monitor?txHz:hz};
  const baseline=useRef('');
  const partial=useRef<{index:number;call:string;until:number}|null>(null);
  function answer(v:Voice,station:Station,index:number,own:string,unclear:boolean,time:number){
@@ -178,7 +179,7 @@ export function Band(props:Props){
    partial.current={index,call:own,until:time+18};
    setFeedback('El DX pide una repetición. Escucha el parcial y repite tu indicativo durante la pausa.');
   }else{
-   const strength=pathGain(station.path,settings.current.hour,time,settings.current.regional)*station.power;
+   const strength=pathGain(station.path,settings.current.hour,time,settings.current.regional,settings.current.regionalDepth)*station.power;
    report.current='5'+Math.max(1,Math.min(9,Math.round(9+3*Math.log10(strength))))+'9';
    setCopy('');
    v.signal=v.send(own+' DE '+station.call+' UR RST '+report.current+' NAME '+station.name+' QTH '+station.qth+' KN');
@@ -237,7 +238,7 @@ export function Band(props:Props){
    if(!keyed&&afterTx.current){
     const done=afterTx.current;afterTx.current=null;setSending(false);done();
    }
-   const strike=p.storm&&Math.random()<.025;
+   const strike=p.storm&&Math.random()<p.strikesPerMinute/2400;
    stormEnvelope=p.storm?(strike?1:stormEnvelope*.65):0;
    const channelNoise=p.qrn/40+stormEnvelope*4;
    noiseGain.gain.setTargetAtTime((keyed?0:p.volume)*channelNoise,t,.008);
@@ -260,7 +261,7 @@ export function Band(props:Props){
      turn.winner=scores[0]>=scores[1]?0:1;
      if(turn.offer){
       const {call,offset}=turn.offer;turn.offer=undefined;
-      const level=copyLevel(.75*pathGain(s.path,p.hour,t,p.regional),offset,i,t,p.qsb,p.qrn);
+      const level=copyLevel(.75*pathGain(s.path,p.hour,t,p.regional,p.regionalDepth),offset,i,t,p.qsb,p.qrn);
       if(level>=scores[turn.winner]){
        turn.phase='idle';turn.next=t+15;
        answer(dx,s,i,call,level<1.5||level<2*scores[turn.winner],t);
@@ -290,7 +291,7 @@ export function Band(props:Props){
     const manualTrace=s===ownStation&&m.active;
     const frequency=manualTrace?m.tx:s.hz;
     const offset=s===ownStation?0:s.hz-p.hz;
-    const fade=s===ownStation?1:multipath(t,i,p.qsb)*flutterGain(t,i,p.flutter)*pathGain(s.path,p.hour,t,p.regional);
+    const fade=s===ownStation?1:multipath(t,i,p.qsb)*flutterGain(t,i,p.flutter)*pathGain(s.path,p.hour,t,p.regional,p.regionalDepth);
     const spread=s===ownStation?0:p.doppler;
     const level=manualTrace?Number(m.down):v.signal.level(t);
     for(const {direction,osc,gain} of v.rays){
@@ -418,7 +419,7 @@ export function Band(props:Props){
     if(index>=radio.firstCaller){for(const idx of nearby)if(idx!==index)radio.stations[idx].hz=0;radio.activeCallers=[index]}
     radio.busy.add(index);
     v.signal=v.send('E',.5,false);
-    sendThen(()=>answer(v,station,index,own,copyLevel(.75*pathGain(station.path,hour,time,regional),offset,index,time,props.qsb,props.qrn)<1.5,radio.ctx.currentTime));
+    sendThen(()=>answer(v,station,index,own,copyLevel(.75*pathGain(station.path,hour,time,regional,regionalDepth),offset,index,time,props.qsb,props.qrn)<1.5,radio.ctx.currentTime));
    }
   }else{
    if(index!==contact){setFeedback('Vuelve a la frecuencia del corresponsal.');return}
@@ -481,12 +482,14 @@ export function Band(props:Props){
  <label>Hora UTC simulada · {hour}:00<input type="range" min="0" max="23" value={hour} onChange={e=>setHour(+e.target.value)}/></label>
  <small>Receptor en Madrid · escenario de equinoccio. Cambia la hora para comparar los mismos trayectos.</small>
  <label><input type="checkbox" checked={regional} onChange={e=>setRegional(e.target.checked)}/> Aperturas y cierres regionales</label>
+ {regional&&<label>Variación regional máxima · {regionalDepth} dB<input type="range" min="1" max="24" value={regionalDepth} onChange={e=>setRegionalDepth(Number(e.target.value))}/></label>}
  <small>Durante varios minutos, las señales de una misma zona ganan o pierden intensidad juntas.</small>
- <label>Dispersión Doppler<select value={doppler} onChange={e=>setDoppler(Number(e.target.value))}><option value={0}>Desactivada</option><option value={3}>Leve · hasta ±3 Hz</option><option value={12}>Marcada · hasta ±12 Hz</option></select></label>
- <label>Flutter · desvanecimiento rápido<select value={flutter} onChange={e=>setFlutter(Number(e.target.value))}><option value={0}>Desactivado</option><option value={6}>Suave · 6 dB</option><option value={18}>Intenso · 18 dB</option></select></label>
+ <label>Dispersión Doppler · {doppler ? doppler+' Hz' : 'Desactivado'}<input type="range" min="0" max="24" value={doppler} onChange={e=>setDoppler(Number(e.target.value))}/></label>
+ <label>Flutter · desvanecimiento rápido · {flutter ? flutter+' dB' : 'Desactivado'}<input type="range" min="0" max="30" value={flutter} onChange={e=>setFlutter(Number(e.target.value))}/></label>
  <label>Actividad QRM<select value={qrm} onChange={e=>setQrm(Number(e.target.value))}>{['Desactivada','Baja','Media','Alta'].map((name,i)=><option key={name} value={i}>{name}</option>)}</select></label>
  <label>Duración típica del QSO vecino<select disabled={!qrm} value={qrmSeconds} onChange={e=>setQrmSeconds(Number(e.target.value))}>{[30,60,120,240].map(n=><option key={n} value={n}>{n} s</option>)}</select></label>
  <label><input type="checkbox" checked={storm} onChange={e=>setStorm(e.target.checked)}/> Tormenta · QRN impulsivo</label>
+ {storm&&<label>Descargas por minuto en promedio · {strikesPerMinute}<input type="range" min="5" max="120" step="5" value={strikesPerMinute} onChange={e=>setStrikesPerMinute(Number(e.target.value))}/></label>}
  </details>
  {!contest&&log.length>0&&<details><summary>Libro de guardia · {log.length}</summary>{storageError&&<p>El navegador solo ha conservado esta entrada en memoria.</p>}{log.map((r,i)=><p key={i}><strong>{r.call}</strong> · {r.utc}:00 UTC · {r.km} km · RX {r.rx} / TX {r.tx} Hz · RST enviado {r.sent}<br/>Tu copia: {r.copy||'—'} · Transmitido: {r.expected}</p>)}</details>}
  </section>;

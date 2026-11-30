@@ -7,7 +7,7 @@ export function pathFromMadrid(lat:number,lon:number){
  const midpointLon=-3.70+Math.atan2(y,Math.cos(origin)+x)/rad;
  return {km:Math.round(6371*angle),midpointLat,midpointLon};
 }
-export function pathGain(path:ReturnType<typeof pathFromMadrid>,hour:number,time=0,regional=false){
+export function pathGain(path:ReturnType<typeof pathFromMadrid>,hour:number,time=0,regional=false,regionalDepth=12){
  const solarAngle=(hour+path.midpointLon/15-12)*Math.PI/12;
  const sun=Math.cos(path.midpointLat)*Math.cos(solarAngle);
  const daylight=Math.max(0,Math.min(1,(sun+.12)/.65));
@@ -17,7 +17,7 @@ export function pathGain(path:ReturnType<typeof pathFromMadrid>,hour:number,time
  const phase=path.midpointLon*.27+path.midpointLat*11;
  const swing=regional?(.65*Math.sin(time*2*Math.PI/340+phase)+.35*Math.sin(time*2*Math.PI/510-phase)):0;
  // Even a fully open path cannot deliver more than the unattenuated signal.
- return 10**(-Math.max(0,loss-12*swing)/20);
+ return 10**(-Math.max(0,loss-regionalDepth*swing)/20);
 }
 // Magnitude of two CW rays with a time-varying relative phase.
 export function multipath(time:number,path:number,depth:number){
